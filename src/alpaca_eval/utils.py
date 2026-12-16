@@ -459,7 +459,23 @@ def print_leaderboard(df_leaderboard, leaderboard_mode_or_models, cols_to_print,
 
     df_leaderboard = df_leaderboard[is_selected]
 
+    df_leaderboard = df_leaderboard.copy()
+    for score_col, se_col in [("length_controlled_winrate", "lc_standard_error"), ("win_rate", "standard_error")]:
+        if score_col in cols_to_print and se_col in df_leaderboard.columns:
+            df_leaderboard["rank_range"] = get_rank_range(df_leaderboard[score_col], df_leaderboard[se_col])
+            cols_to_print = cols_to_print + ["rank_range"]
+            break
+
     print(df_leaderboard[cols_to_print].to_string(float_format="%.2f"))
+
+
+def get_rank_range(scores, standard_errors, z=1.96):
+    """Best-worst rank each row can have given score +- z * standard error: a row is surely ahead of another only if
+    their intervals do not overlap."""
+    lo = (scores - z * standard_errors).values
+    hi = (scores + z * standard_errors).values
+    n = len(scores)
+    return [f"{1 + int((lo > hi[i]).sum())}-{n - int((hi < lo[i]).sum())}" for i in range(n)]
 
 
 def get_generator_name(name, model_outputs):
