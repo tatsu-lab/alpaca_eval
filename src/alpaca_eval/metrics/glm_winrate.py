@@ -132,7 +132,7 @@ def get_length_controlled_winrate(
 
     if baseline is not None:
         assert save_weights_dir is not None
-        metrics["length_controlled_winrate"] = predict_winrate(
+        metrics["length_controlled_winrate"] = 100 * predict_winrate(
             model=model_name,
             baseline=baseline,
             weights=weights_path,
