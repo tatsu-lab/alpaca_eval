@@ -4,7 +4,7 @@ import pandas as pd
 
 from alpaca_eval import utils
 
-from .helpers import AbsoluteScoringRule, ZeroOneScoringRule
+from .helpers import AbsoluteScoringRule, ZeroOneScoringRule, valid_preferences
 
 __all__ = ["get_winrate", "pairwise_to_winrate"]
 
@@ -16,6 +16,9 @@ def get_winrate(annotations: Union[pd.DataFrame, Sequence]) -> dict[str, float]:
     annotations = utils.convert_to_dataframe(annotations)
     preferences = annotations["preference"]
     out = AbsoluteScoringRule().describe_head2head(preferences)
+    if out["n_missing"]:
+        # Drop the same rows before rounding, which could turn invalid scores into valid ones.
+        preferences = valid_preferences(preferences)
     out["discrete_win_rate"] = ZeroOneScoringRule().describe_head2head(preferences)["win_rate"]
     return out
 

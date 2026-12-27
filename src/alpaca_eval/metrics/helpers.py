@@ -10,6 +10,12 @@ import pandas as pd
 from alpaca_eval.utils import validate_alpacaeval_preference
 
 
+def valid_preferences(predictions: pd.Series) -> pd.Series:
+    """Use the same preference range and legacy draw encoding for coverage and scoring."""
+    predictions = predictions.astype(float).replace({0.0: 1.5})
+    return predictions[predictions.apply(validate_alpacaeval_preference, is_allow_nan=False)]
+
+
 @dataclass
 class BaseScoringRule(abc.ABC):
     """Base class for a scoring rule."""
@@ -47,15 +53,12 @@ class BaseScoringRule(abc.ABC):
         predictions = self.preprocess_predictions(predictions)
         n_draws = self._idcs_draws(predictions).sum()
 
-        # makes it easier to work with
-        predictions = predictions.astype(float).replace({0.0: 1.5})
+        valid = valid_preferences(predictions)
+        n_missing = len(predictions) - len(valid)
+        if n_missing:
+            logging.warning(f"Dropping {n_missing} outputs without valid preferences")
 
-        is_preference = predictions.apply(validate_alpacaeval_preference, is_allow_nan=False)
-        n_not_pair = sum(~is_preference)
-        if n_not_pair > 0:
-            logging.info(f"drop {n_not_pair} outputs that are not preferences")
-
-        predictions = predictions[is_preference] - 1
+        predictions = valid - 1
 
         n_wins = (predictions > 0.5).sum()
         n_wins_base = (predictions < 0.5).sum()
@@ -70,6 +73,7 @@ class BaseScoringRule(abc.ABC):
             # note that n_draws will happen more often for weighted win rate because you can get 1.5 somewhat often due
             # to float precision
             n_total=n_total,
+            n_missing=n_missing,
         )
 
     def bayes_estimator(self, predictions: npt.ArrayLike) -> Number:
