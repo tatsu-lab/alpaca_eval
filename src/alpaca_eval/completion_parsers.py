@@ -128,7 +128,7 @@ def lmsys_parser(completion: str) -> list[Any]:
 
 
 def ranking_parser(completion: str, model_1_name: str = "model_1") -> list[Any]:
-    r"""Parse a completion that contains a list of dictionary and returns the name of the preferred model.
+    r"""Parse a pair of model ranks, returning 1.5 for a draw.
 
     Examples
     --------
@@ -136,6 +136,8 @@ def ranking_parser(completion: str, model_1_name: str = "model_1") -> list[Any]:
     [1]
     >>> ranking_parser("[{'model': 'model_1', 'rank': 2}, {'model': 'model_2', 'rank': 1}]")
     [2]
+    >>> ranking_parser("[{'model': 'model_1', 'rank': 1}, {'model': 'model_2', 'rank': 1}]")
+    [1.5]
     >>> ranking_parser("[{'model': 'model_1', 'rank': 3}, {'model': 'model_2', 'rank': 1}]")
     [nan]
     """
@@ -148,10 +150,16 @@ def ranking_parser(completion: str, model_1_name: str = "model_1") -> list[Any]:
         else:
             ordered_completions = completion
 
-        rank = [c for c in ordered_completions if c["model"] == model_1_name][0]["rank"]
-        assert rank in [1, 2]
+        ranks = {entry["model"]: entry["rank"] for entry in ordered_completions}
+        if len(ordered_completions) != 2 or len(ranks) != 2 or model_1_name not in ranks:
+            raise ValueError("Expected a ranking of two distinct models including the first model.")
+        if any(isinstance(rank, bool) or rank not in (1, 2) for rank in ranks.values()):
+            raise ValueError("Both ranks must be 1 or 2.")
 
-        return [rank]
+        # The midpoint stays a draw when the annotator reverses the output order.
+        if len(set(ranks.values())) == 1:
+            return [1.5]
+        return [ranks[model_1_name]]
     except Exception as e:
         logging.error(f"{e}\nContent: {completion}\n" "You must manually fix the score pair.")
         return [np.nan]

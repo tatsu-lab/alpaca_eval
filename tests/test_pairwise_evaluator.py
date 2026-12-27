@@ -1,9 +1,12 @@
 from unittest.mock import MagicMock
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from alpaca_eval.annotators import PairwiseAnnotator, SinglePairwiseAnnotator
+from alpaca_eval.completion_parsers import ranking_parser
+from alpaca_eval.metrics.winrate import get_winrate
 
 
 @pytest.fixture
@@ -79,6 +82,36 @@ def test_single_annotator(single_annotator, df_to_annotate):
     }
     # check that you also save the completions.
     assert df_annotated["completions"].tolist() == parsable_completions
+
+
+@pytest.mark.parametrize("randomize", [False, True])
+def test_equal_ranks_are_draws(df_to_annotate, randomize):
+    annotator = SinglePairwiseAnnotator(
+        prompt_template="alpaca_eval_gpt4_turbo_fn/alpaca_eval_fn.txt",
+        fn_completion_parser="pipeline_meta_parser",
+        completion_parser_kwargs={
+            "parsers_to_kwargs": {
+                "json_parser": {"annotation_key": "ordered_models"},
+                "ranking_parser": {"model_1_name": "m"},
+            }
+        },
+        is_randomize_output_order=randomize,
+        is_shuffle=False,
+    )
+    completion = '{"ordered_models":[{"model":"M","rank":1},{"model":"m","rank":1}]}'
+    annotator.fn_completions = MagicMock(return_value={"completions": [completion] * len(df_to_annotate)})
+
+    annotated = annotator(df_to_annotate)
+
+    assert annotated["preference"].tolist() == [1.5, 1.5, 1.5]
+    assert get_winrate(annotated)["win_rate"] == 50
+
+
+def test_ranking_parser_uses_both_distinct_models():
+    assert ranking_parser("[{'model': 'model_2', 'rank': 1}, {'model': 'model_1', 'rank': 2}]") == [2]
+    assert ranking_parser("[{'model': 'model_1', 'rank': 2}, {'model': 'model_2', 'rank': 2}]") == [1.5]
+    assert np.isnan(ranking_parser([{"model": "model_1", "rank": 1}] * 2)[0])
+    assert np.isnan(ranking_parser([{"model": "model_1", "rank": 1}, {"model": "model_2", "rank": 3}])[0])
 
 
 @pytest.fixture
