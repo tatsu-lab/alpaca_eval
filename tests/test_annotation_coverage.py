@@ -61,6 +61,23 @@ def test_reject_before_fitting_length_controlled_model():
         evaluate([2, None, None, None], fn_metric="get_length_controlled_winrate")
 
 
+@pytest.mark.skipif(not hasattr(metrics, "get_length_controlled_winrate"), reason="Requires GLM dependencies")
+def test_length_controlled_fit_ignores_invalid_preferences(monkeypatch, tmp_path):
+    from alpaca_eval.metrics import glm_winrate
+
+    gamed = tmp_path / "df_gamed.csv"
+    pd.DataFrame({"model": "base", "index": range(5), "instruction_difficulty": 0.0}).to_csv(gamed, index=False)
+    monkeypatch.setattr(glm_winrate, "hf_hub_download", lambda **kwargs: gamed)
+    annotations = pd.DataFrame(
+        {"preference": [1, 3, 0, None, 2], "output_1": "a", "output_2": ["b", "bb", "b", "bb", "b"]}
+    )
+    train, test, _ = glm_winrate._get_featurized_data(
+        annotations, formula="std_delta_len", regularize_to_baseline_lambda=None
+    )
+    assert train["preference"].dropna().to_dict() == {0: 0.0, 2: 0.5, 4: 1.0}
+    assert len(test) == len(annotations)
+
+
 def test_cached_partial_row_requires_explicit_choice(tmp_path):
     cache = tmp_path / "leaderboard.csv"
     pd.DataFrame({"n_total": [1], "win_rate": [100.0], "standard_error": [0.0]}, index=["candidate"]).to_csv(cache)
