@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    runs-on: "ubuntu-20.04"
+    runs-on: "ubuntu-24.04"
     strategy:
       matrix:
         python-version: [ "3.10" ]
@@ -26,7 +26,10 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[all]
+          # Unit tests use mocked decoders, without the local GPU inference stack.
+          # The analyzer uses dataset scripts, the doctests expect NumPy 1 scalar
+          # output, and utils imports pkg_resources.
+          python -m pip install -e ".[dev,analysis,api]" "datasets<4" "numpy<2" "setuptools<81"
       - name: Run pytest
         run: |
           pytest -v tests/ --ignore=tests/integration_tests

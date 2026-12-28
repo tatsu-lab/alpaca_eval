@@ -14,6 +14,7 @@ from sklearn.model_selection import GroupKFold, StratifiedKFold
 
 from alpaca_eval import constants, types, utils
 
+from .helpers import valid_preferences
 from .winrate import get_winrate
 
 __all__ = ["get_length_controlled_winrate"]
@@ -234,7 +235,8 @@ def _get_featurized_data(
     std_delta_len = len_1 - len_2
     df = df[["preference", "index"]].copy()
     df["std_delta_len"] = std_delta_len / std_delta_len.std()
-    df["preference"] = df["preference"].astype(float).replace({0.0: 1.5}) - 1  # easier to work with in [0,1]
+    # Keep every prediction row, but leave invalid training labels missing.
+    df["preference"] = valid_preferences(df["preference"]) - 1
     df["instruction_difficulty"] = df["index"].transform(lambda g: instruction_difficulty[g])
     df["not_gamed_baseline"] = True
 

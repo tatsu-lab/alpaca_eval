@@ -7,11 +7,24 @@ import fire
 import pandas as pd
 
 from . import analyze, annotators, constants, decoders, metrics, utils
+from .metrics.helpers import valid_preferences
 from .types import AnyData, AnyLoadableDF, AnyPath
 
 CUR_DIR = Path(__file__).parent
 
 __all__ = ["evaluate", "evaluate_from_model", "analyze_evaluators", "make_leaderboard"]
+
+
+def _check_coverage(n_valid, n_expected, allow_missing):
+    if n_valid == 0:
+        raise ValueError("No valid preferences were returned for this evaluation.")
+    n_missing = max(0, n_expected - n_valid)
+    if n_missing:
+        message = f"Only {n_valid} of {n_expected} comparisons have valid preferences."
+        if not allow_missing:
+            raise ValueError(f"{message} Set is_allow_missing_annotations=True to report a partial win rate.")
+        logging.warning(message)
+    return n_missing
 
 
 def evaluate(
@@ -33,6 +46,7 @@ def evaluate(
     max_instances: Optional[int] = None,
     annotation_kwargs: Optional[dict[str, Any]] = None,
     Annotator=annotators.PairwiseAnnotator,
+    is_allow_missing_annotations: bool = False,
     **annotator_kwargs,
 ):
     """Evaluate a model based on its outputs. This is the default entrypoint if no command is specified.
@@ -110,6 +124,11 @@ def evaluate(
     Annotator : class, optional
         The annotator class to use.
 
+    is_allow_missing_annotations : bool, optional
+        Allow a partial win rate when some comparisons have no valid preference.
+        The built-in metrics report the number omitted in `n_missing`. A run
+        with no valid preferences cannot produce a win rate.
+
     annotator_kwargs :
         Additional arguments to pass to `PairwiseAnnotator`.
     """
@@ -131,6 +150,11 @@ def evaluate(
         model_outputs = utils.load_or_convert_to_dataframe(model_outputs)
         reference_outputs = utils.load_or_convert_to_dataframe(reference_outputs)
         name = utils.get_generator_name(name, model_outputs)
+        n_requested = len(model_outputs[:max_instances])
+        fn_metric_ = getattr(metrics, fn_metric) if isinstance(fn_metric, str) else fn_metric
+        is_winrate = fn_metric_ is metrics.get_winrate or fn_metric_ is getattr(
+            metrics, "get_length_controlled_winrate", None
+        )
 
         if (name not in leaderboard) or is_overwrite_leaderboard or is_recompute_metrics_only:
             logging.info(f"Evaluating the {name} outputs.")
@@ -167,19 +191,31 @@ def evaluate(
                 )
                 annotations = pd.read_json(output_path / "annotations.json")
 
-            # Note: I'm using _ to make clear that we may change the annotations in-place. This is bad practice
-            # but gives much more control for saving annotations with desired metrics. E.g. that's how we save
-            # "glm_preference" in the annotations
-            # TODO: change this and use classes
-            if isinstance(fn_metric, str):
-                fn_metric_ = getattr(metrics, fn_metric)
-            else:
-                fn_metric_ = fn_metric
+            # Check before the length-controlled metric fits and saves its weights.
+            n_missing = None
+            if is_winrate:
+                frame = utils.convert_to_dataframe(annotations)
+                preferences = frame.get("preference", pd.Series(dtype=float))
+                # Multiple references can produce more pairs than model outputs.
+                n_missing = _check_coverage(
+                    len(valid_preferences(preferences)), max(n_requested, len(frame)), is_allow_missing_annotations
+                )
 
+            # Metrics can update annotations in place, e.g. to save glm_preference.
+            # TODO: change this and use classes
             leaderboard[name].update(fn_metric_(annotations, **(metric_kwargs or {})))
+            if n_missing is not None:
+                leaderboard[name]["n_missing"] = n_missing
 
         else:
             logging.info(f"Skipping evaluation of {name} as it is already in the precomputed leaderboard.")
+            row = leaderboard[name]
+            if is_winrate and pd.notna(row.get("n_total")):
+                total = int(row["n_total"])
+                missing = int(row["n_missing"]) if pd.notna(row.get("n_missing")) else 0
+                row["n_missing"] = _check_coverage(
+                    total, max(n_requested, total + missing), is_allow_missing_annotations
+                )
 
     output_path = utils.get_output_path(output_path, arg_model_outputs, name, annotators_config=annotators_config)
 
@@ -212,11 +248,14 @@ def evaluate(
     if is_return_instead_of_print:
         return df_leaderboard, annotations
     else:
+        columns = [sort_by, "win_rate", "standard_error", "n_total", "avg_length"]
+        if "n_missing" in df_leaderboard and df_leaderboard["n_missing"].gt(0).any():
+            columns.append("n_missing")
         utils.print_leaderboard(
             df_leaderboard,
             leaderboard_mode_to_print,
             current_name=name,
-            cols_to_print=[sort_by, "win_rate", "standard_error", "n_total", "avg_length"],
+            cols_to_print=columns,
         )
 
 
