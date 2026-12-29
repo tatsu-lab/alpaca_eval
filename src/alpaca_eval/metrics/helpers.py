@@ -100,12 +100,28 @@ class BaseScoringRule(abc.ABC):
         return pd.Series(targets).replace({0: 1.5}).astype(float)
 
 
-class ZeroOneScoringRule(BaseScoringRule):
-    """Scoring rule for binary predictions."""
+class _PointwiseScoringRule(BaseScoringRule):
+    """Compute the mean and its standard error from the same per-example scores."""
+
+    @abc.abstractmethod
+    def _scores(self, prediction: pd.Series, target: pd.Series) -> pd.Series:
+        pass
 
     def _score(self, prediction, target):
-        # accuracy
-        return (target == prediction).mean()
+        return self._scores(prediction, target).mean()
+
+    def sem(self, prediction, target):
+        prediction, target = self.preprocess(prediction, target)
+        # Pair by position as in zip(), even when the Series have different indices.
+        scores = self._scores(prediction.reset_index(drop=True), target.reset_index(drop=True))
+        return scores.astype(float).sem()
+
+
+class ZeroOneScoringRule(_PointwiseScoringRule):
+    """Scoring rule for binary predictions."""
+
+    def _scores(self, prediction, target):
+        return target == prediction
 
     def _bayes_estimator(self, predictions):
         # mode
@@ -126,12 +142,11 @@ class ZeroOneScoringRule(BaseScoringRule):
         return pd.Series(targets).replace({1.5: 0}).round().astype(pd.Int64Dtype())
 
 
-class AbsoluteScoringRule(BaseScoringRule):
+class AbsoluteScoringRule(_PointwiseScoringRule):
     """Absolute loss scoring rule (i.e. MAE)."""
 
-    def _score(self, prediction, target):
-        # 1 - MAE
-        return 1 - (target - prediction).abs().mean()
+    def _scores(self, prediction, target):
+        return 1 - (target - prediction).abs()
 
     def _bayes_estimator(self, predictions):
         # if all the values are 0.0, 1.0, 2.0, nan, or 1.5 then for backward compatibility we return the random mode
@@ -143,12 +158,11 @@ class AbsoluteScoringRule(BaseScoringRule):
         return predictions.median()
 
 
-class SquaredScoringRule(BaseScoringRule):
+class SquaredScoringRule(_PointwiseScoringRule):
     """Squared loss scoring rule (i.e. MSE)."""
 
-    def _score(self, prediction, target):
-        # 1 - MSE
-        return 1 - ((target - prediction) ** 2).mean()
+    def _scores(self, prediction, target):
+        return 1 - (target - prediction) ** 2
 
     def _bayes_estimator(self, predictions):
         return predictions.mean()
